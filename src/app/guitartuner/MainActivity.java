@@ -22,6 +22,7 @@ import android.media.MediaRecorder;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
@@ -46,6 +47,7 @@ public class MainActivity extends Activity {
     TunerView view;
     TextView tuningLabel;
     final Metronome metro = new Metronome();
+    final TonePlayer tone = new TonePlayer();
     MetroView metroView;
     TextView beatsLabel;
     SeekBar bpmBar;
@@ -60,6 +62,8 @@ public class MainActivity extends Activity {
         super.onCreate(b);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         view = new TunerView(this);
+        // Tap a string circle: play its reference tone (in the selected tuning).
+        view.onStringTap = i -> new Thread(() -> tone.play(TunerView.STRINGS[i] - view.down), "tone").start();
         view.down = getSharedPreferences("tuner", MODE_PRIVATE).getInt("down", 0);
 
         LinearLayout root = new LinearLayout(this);
@@ -232,6 +236,7 @@ public class MainActivity extends Activity {
     protected void onDestroy() {
         super.onDestroy();
         metro.stop();
+        tone.stop();
     }
 
     /** Set how many semitones the guitar is tuned down (0 = standard). */
@@ -457,6 +462,10 @@ public class MainActivity extends Activity {
         static final String[] NAMES = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
         static final int[] STRINGS = {40, 45, 50, 55, 59, 64};  // MIDI: E2 A2 D3 G3 B3 E4
         int down;                 // semitones the guitar is tuned down (0 = standard)
+        java.util.function.IntConsumer onStringTap;
+        float rowY = -1, rowRad;  // where the string circles were drawn
+        int tapped = -1;          // string whose tone was just tapped
+        long tappedAt;
 
         String stringName(int i) {
             return NAMES[(STRINGS[i] - down) % 12];
@@ -595,6 +604,9 @@ public class MainActivity extends Activity {
             float rowY = Math.min(h - 36 * dens, cy + 70 * dens);
             float cell = w / 6f;
             float rad = Math.min(cell * 0.38f, 28 * dens);
+            this.rowY = rowY;
+            this.rowRad = rad;
+            boolean toneOn = tapped >= 0 && SystemClock.uptimeMillis() - tappedAt < (long) (TonePlayer.SECONDS * 1000);
             p.setTextSize(rad * 1.0f);
             p.setTypeface(Typeface.DEFAULT_BOLD);
             for (int i = 0; i < 6; i++) {
@@ -603,13 +615,37 @@ public class MainActivity extends Activity {
                 p.setStyle(Paint.Style.FILL);
                 p.setColor(on ? stateColor : Color.rgb(50, 50, 50));
                 cv.drawCircle(x, rowY, rad, p);
+                if (toneOn && i == tapped) {      // ring around the string being played
+                    p.setStyle(Paint.Style.STROKE);
+                    p.setStrokeWidth(3 * dens);
+                    p.setColor(Color.WHITE);
+                    cv.drawCircle(x, rowY, rad + 5 * dens, p);
+                    p.setStyle(Paint.Style.FILL);
+                }
                 p.setColor(on ? Color.BLACK : Color.LTGRAY);
                 String sn = stringName(i);
                 p.setTextSize(sn.length() > 1 ? rad * 0.8f : rad);
                 cv.drawText(sn, x, rowY + rad * 0.35f, p);
             }
 
-            if (animating || active) postInvalidateOnAnimation();
+            if (animating || active || toneOn) postInvalidateOnAnimation();
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent e) {
+            if (rowY < 0 || onStringTap == null) return false;
+            float cell = getWidth() / 6f;
+            boolean onRow = Math.abs(e.getY() - rowY) < Math.max(rowRad * 1.6f, cell / 2f);
+            if (e.getAction() == MotionEvent.ACTION_DOWN) return onRow;
+            if (e.getAction() == MotionEvent.ACTION_UP && onRow) {
+                int i = Math.max(0, Math.min(5, (int) (e.getX() / cell)));
+                tapped = i;
+                tappedAt = SystemClock.uptimeMillis();
+                onStringTap.accept(i);
+                invalidate();
+                return true;
+            }
+            return true;
         }
 
         float paintWidth(String s, float size) {

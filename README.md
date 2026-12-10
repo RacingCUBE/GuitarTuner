@@ -19,6 +19,10 @@ sh build.sh install    # builds and installs over USB (adb)
 `build.sh` creates `debug.keystore` on first run. Keep it: updates only install
 over the existing app when signed with the same key.
 
+## Reference tones
+
+Tap a string circle (E A D G B E) on the tuner page to hear that string's note for 3 seconds, in the selected tuning.
+
 ## Metronome
 
 Second page (Metronome tab): 30-250 BPM (slider, -5/-1/+1/+5), 1-12 beats per bar with beat 1 accented, Start/Stop. Clicks are generated sample-exactly into an AudioTrack, so there is no timing drift. Tempo and beats are remembered.
