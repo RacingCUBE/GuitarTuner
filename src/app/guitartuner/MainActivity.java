@@ -4,6 +4,7 @@ package app.guitartuner;
  * Guitar Tuner - listens on the microphone, detects the pitch (YIN algorithm)
  * and shows note, frequency, cents off and the nearest guitar string.
  * Standard tuning E2 A2 D3 G3 B3 E4, or tuned 1..12 semitones down; A4 = 440 Hz.
+ * Second page: metronome (see Metronome.java).
  */
 
 import android.Manifest;
@@ -24,6 +25,8 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
+import android.widget.FrameLayout;
+import android.widget.SeekBar;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.view.WindowManager;
@@ -42,6 +45,13 @@ public class MainActivity extends Activity {
 
     TunerView view;
     TextView tuningLabel;
+    final Metronome metro = new Metronome();
+    MetroView metroView;
+    TextView beatsLabel;
+    SeekBar bpmBar;
+    Button startStop, tabTuner, tabMetro;
+    View tunerPage, metroPage;
+    boolean metroShown;
     volatile boolean running;
     Thread audioThread;
 
@@ -55,7 +65,26 @@ public class MainActivity extends Activity {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(Color.rgb(24, 24, 24));
-        root.addView(view, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+
+        // Page switch: [Tuner] [Metronome]
+        LinearLayout tabs = new LinearLayout(this);
+        tabTuner = new Button(this);
+        tabTuner.setText("Tuner");
+        tabTuner.setOnClickListener(v -> showMetronome(false));
+        tabMetro = new Button(this);
+        tabMetro.setText("Metronome");
+        tabMetro.setOnClickListener(v -> showMetronome(true));
+        tabs.addView(tabTuner, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        tabs.addView(tabMetro, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        root.addView(tabs);
+
+        FrameLayout pages = new FrameLayout(this);
+        root.addView(pages, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+
+        LinearLayout tunerLayout = new LinearLayout(this);
+        tunerLayout.setOrientation(LinearLayout.VERTICAL);
+        tunerLayout.addView(view, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        tunerPage = tunerLayout;
 
         // Tuning selector: [-]  label  [+]
         LinearLayout bar = new LinearLayout(this);
@@ -77,9 +106,132 @@ public class MainActivity extends Activity {
         bar.addView(minus);
         bar.addView(tuningLabel, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         bar.addView(plus);
-        root.addView(bar);
+        tunerLayout.addView(bar);
+        pages.addView(tunerPage);
+
+        metroPage = buildMetronomePage();
+        pages.addView(metroPage);
+
         setContentView(root);
         setDown(view.down);
+        showMetronome(false);
+    }
+
+    LinearLayout buildMetronomePage() {
+        android.content.SharedPreferences prefs = getSharedPreferences("tuner", MODE_PRIVATE);
+        metro.bpm = prefs.getInt("bpm", 100);
+        metro.beats = prefs.getInt("beats", 4);
+        int pad = Math.round(12 * getResources().getDisplayMetrics().density);
+
+        LinearLayout page = new LinearLayout(this);
+        page.setOrientation(LinearLayout.VERTICAL);
+        page.setPadding(pad, 0, pad, pad);
+        metroView = new MetroView(this, metro);
+        page.addView(metroView, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+
+        bpmBar = new SeekBar(this);
+        bpmBar.setMax(Metronome.MAX_BPM - Metronome.MIN_BPM);
+        bpmBar.setPadding(pad * 2, pad, pad * 2, pad);
+        bpmBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar sb, int v, boolean fromUser) {
+                if (fromUser) setBpm(Metronome.MIN_BPM + v);
+            }
+            public void onStartTrackingTouch(SeekBar sb) {
+            }
+            public void onStopTrackingTouch(SeekBar sb) {
+            }
+        });
+        page.addView(bpmBar);
+
+        LinearLayout steps = new LinearLayout(this);
+        for (int d : new int[]{-5, -1, 1, 5}) {
+            Button b = new Button(this);
+            b.setText((d > 0 ? "+" : "\u2212") + Math.abs(d));
+            b.setTextSize(20);
+            b.setOnClickListener(v -> setBpm(metro.bpm + d));
+            steps.addView(b, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        }
+        page.addView(steps);
+
+        LinearLayout beatRow = new LinearLayout(this);
+        beatRow.setGravity(Gravity.CENTER_VERTICAL);
+        Button bm = new Button(this);
+        bm.setText("\u2212");
+        bm.setTextSize(24);
+        bm.setOnClickListener(v -> setBeats(metro.beats - 1));
+        Button bp = new Button(this);
+        bp.setText("+");
+        bp.setTextSize(24);
+        bp.setOnClickListener(v -> setBeats(metro.beats + 1));
+        beatsLabel = new TextView(this);
+        beatsLabel.setGravity(Gravity.CENTER);
+        beatsLabel.setTextSize(16);
+        beatsLabel.setTextColor(Color.LTGRAY);
+        beatRow.addView(bm);
+        beatRow.addView(beatsLabel, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        beatRow.addView(bp);
+        page.addView(beatRow);
+
+        startStop = new Button(this);
+        startStop.setTextSize(24);
+        startStop.setOnClickListener(v -> {
+            if (metro.isPlaying()) metro.stop();
+            else metro.start();
+            updateStartStop();
+            metroView.invalidate();
+        });
+        page.addView(startStop, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                Math.round(72 * getResources().getDisplayMetrics().density)));
+
+        setBpm(metro.bpm);
+        setBeats(metro.beats);
+        updateStartStop();
+        return page;
+    }
+
+    void setBpm(int v) {
+        v = Math.max(Metronome.MIN_BPM, Math.min(Metronome.MAX_BPM, v));
+        metro.bpm = v;
+        bpmBar.setProgress(v - Metronome.MIN_BPM);
+        getSharedPreferences("tuner", MODE_PRIVATE).edit().putInt("bpm", v).apply();
+        metroView.invalidate();
+    }
+
+    void setBeats(int v) {
+        v = Math.max(1, Math.min(Metronome.MAX_BEATS, v));
+        metro.beats = v;
+        beatsLabel.setText(v + (v == 1 ? " beat" : " beats") + " per bar"
+                + (v == 1 ? "\n(no accent)" : "\n(beat 1 accented)"));
+        getSharedPreferences("tuner", MODE_PRIVATE).edit().putInt("beats", v).apply();
+        metroView.invalidate();
+    }
+
+    void updateStartStop() {
+        boolean on = metro.isPlaying();
+        startStop.setText(on ? "Stop" : "Start");
+        startStop.setTextColor(on ? TunerView.RED : TunerView.GREEN);
+    }
+
+    /** Switch page. The microphone is only used on the tuner page. */
+    void showMetronome(boolean m) {
+        metroShown = m;
+        tunerPage.setVisibility(m ? View.GONE : View.VISIBLE);
+        metroPage.setVisibility(m ? View.VISIBLE : View.GONE);
+        tabTuner.setTextColor(m ? Color.GRAY : TunerView.ORANGE);
+        tabMetro.setTextColor(m ? TunerView.ORANGE : Color.GRAY);
+        if (m) {
+            stopAudio();
+        } else if (isResumed && checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            startAudio();
+        }
+    }
+
+    boolean isResumed;
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        metro.stop();
     }
 
     /** Set how many semitones the guitar is tuned down (0 = standard). */
@@ -97,6 +249,8 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        isResumed = true;
+        if (metroShown) return;
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             view.message = "Allow microphone access to tune";
             view.invalidate();
@@ -109,6 +263,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onPause() {
         super.onPause();
+        isResumed = false;
         stopAudio();
     }
 
@@ -116,7 +271,7 @@ public class MainActivity extends Activity {
     public void onRequestPermissionsResult(int req, String[] perms, int[] res) {
         if (req != REQ_MIC) return;
         if (res.length > 0 && res[0] == PackageManager.PERMISSION_GRANTED) {
-            startAudio();
+            if (!metroShown) startAudio();
         } else {
             view.message = "The tuner needs the microphone.\nAllow it in Settings > Apps > Guitar Tuner.";
             view.invalidate();
@@ -248,6 +403,53 @@ public class MainActivity extends Activity {
             if (den != 0) t = best + 0.5f * (a - c) / den;
         }
         return SR / t;
+    }
+
+    // ------------------------------------------------------------------
+    /** Big BPM number and one dot per beat; the current beat lights up. */
+    static class MetroView extends View {
+        final Metronome m;
+        final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        MetroView(Context c, Metronome m) {
+            super(c);
+            this.m = m;
+        }
+
+        @Override
+        protected void onDraw(Canvas cv) {
+            int w = getWidth(), h = getHeight();
+            float dens = getResources().getDisplayMetrics().density;
+            p.setTextAlign(Paint.Align.CENTER);
+            p.setStyle(Paint.Style.FILL);
+
+            float numSize = Math.min(w * 0.32f, h * 0.38f);
+            p.setTypeface(Typeface.DEFAULT_BOLD);
+            p.setTextSize(numSize);
+            p.setColor(Color.WHITE);
+            float numY = h * 0.10f + numSize;
+            cv.drawText(String.valueOf(m.bpm), w / 2f, numY, p);
+            p.setTypeface(Typeface.DEFAULT);
+            p.setTextSize(20 * dens);
+            p.setColor(Color.GRAY);
+            cv.drawText("BPM", w / 2f, numY + 30 * dens, p);
+
+            int[] cur = m.isPlaying() ? m.current() : null;
+            int n = m.beats;
+            float cell = Math.min(w / (float) n, 64 * dens);
+            float rad = cell * 0.32f;
+            float y = Math.min(h - rad - 8 * dens, numY + 30 * dens + (h - numY - 30 * dens) / 2f);
+            float x0 = w / 2f - cell * n / 2f + cell / 2f;
+            for (int i = 0; i < n; i++) {
+                boolean on = cur != null && cur[0] == i;
+                boolean flash = on && cur[1] < 120;
+                int col = i == 0 && n > 1 ? TunerView.ORANGE : TunerView.GREEN;
+                if (!on) col = Color.rgb(55, 55, 55);
+                p.setColor(col);
+                cv.drawCircle(x0 + i * cell, y, flash ? rad * 1.2f : rad, p);
+            }
+            if (m.isPlaying()) postInvalidateOnAnimation();
+        }
     }
 
     // ------------------------------------------------------------------

@@ -18,3 +18,7 @@ sh build.sh install    # builds and installs over USB (adb)
 
 `build.sh` creates `debug.keystore` on first run. Keep it: updates only install
 over the existing app when signed with the same key.
+
+## Metronome
+
+Second page (Metronome tab): 30-250 BPM (slider, -5/-1/+1/+5), 1-12 beats per bar with beat 1 accented, Start/Stop. Clicks are generated sample-exactly into an AudioTrack, so there is no timing drift. Tempo and beats are remembered.
