@@ -363,15 +363,18 @@ public class MainActivity extends Activity {
                     cy + (float) Math.sin(Math.toRadians(210)) * (r + 22 * dens), p);
             cv.drawText("+50", cx + (float) Math.cos(Math.toRadians(330)) * (r + 22 * dens),
                     cy + (float) Math.sin(Math.toRadians(330)) * (r + 22 * dens), p);
-            // needle
-            float shownCents = active ? Math.max(-50, Math.min(50, cents)) : 0;
-            double a = Math.toRadians(270 + shownCents * 1.2);
-            p.setStyle(Paint.Style.STROKE);
-            p.setStrokeWidth(5 * dens);
-            p.setColor(active ? stateColor : Color.DKGRAY);
-            cv.drawLine(cx, cy, cx + (float) Math.cos(a) * (r - 8 * dens), cy + (float) Math.sin(a) * (r - 8 * dens), p);
+            // needle (only while a note is heard)
+            if (active) {
+                float shownCents = Math.max(-50, Math.min(50, cents));
+                double a = Math.toRadians(270 + shownCents * 1.2);
+                p.setStyle(Paint.Style.STROKE);
+                p.setStrokeWidth(5 * dens);
+                p.setColor(stateColor);
+                cv.drawLine(cx, cy, cx + (float) Math.cos(a) * (r - 8 * dens), cy + (float) Math.sin(a) * (r - 8 * dens), p);
+                p.setStyle(Paint.Style.FILL);
+                cv.drawCircle(cx, cy, 9 * dens, p);
+            }
             p.setStyle(Paint.Style.FILL);
-            cv.drawCircle(cx, cy, 9 * dens, p);
 
             // --- guitar strings ---
             int nearest = -1;
