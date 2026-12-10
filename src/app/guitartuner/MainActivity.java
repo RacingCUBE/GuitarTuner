@@ -3,7 +3,7 @@ package app.guitartuner;
 /*
  * Guitar Tuner - listens on the microphone, detects the pitch (YIN algorithm)
  * and shows note, frequency, cents off and the nearest guitar string.
- * Standard tuning E2 A2 D3 G3 B3 E4, A4 = 440 Hz.
+ * Standard tuning E2 A2 D3 G3 B3 E4, or tuned 1..12 semitones down; A4 = 440 Hz.
  */
 
 import android.Manifest;
@@ -20,7 +20,12 @@ import android.media.AudioRecord;
 import android.media.MediaRecorder;
 import android.os.Bundle;
 import android.os.SystemClock;
+import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.TextView;
 import android.view.WindowManager;
 
 public class MainActivity extends Activity {
@@ -33,7 +38,10 @@ public class MainActivity extends Activity {
     static final int BUF = 4096;                    // >= WINDOW + TAU_MAX
     static final int REQ_MIC = 1;
 
+    static final int MAX_DOWN = 12;
+
     TunerView view;
+    TextView tuningLabel;
     volatile boolean running;
     Thread audioThread;
 
@@ -42,7 +50,48 @@ public class MainActivity extends Activity {
         super.onCreate(b);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         view = new TunerView(this);
-        setContentView(view);
+        view.down = getSharedPreferences("tuner", MODE_PRIVATE).getInt("down", 0);
+
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(Color.rgb(24, 24, 24));
+        root.addView(view, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+
+        // Tuning selector: [-]  label  [+]
+        LinearLayout bar = new LinearLayout(this);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        int pad = Math.round(12 * getResources().getDisplayMetrics().density);
+        bar.setPadding(pad, pad / 2, pad, pad);
+        Button minus = new Button(this);
+        minus.setText("\u2212");
+        minus.setTextSize(24);
+        minus.setOnClickListener(v -> setDown(view.down - 1));
+        Button plus = new Button(this);
+        plus.setText("+");
+        plus.setTextSize(24);
+        plus.setOnClickListener(v -> setDown(view.down + 1));
+        tuningLabel = new TextView(this);
+        tuningLabel.setGravity(Gravity.CENTER);
+        tuningLabel.setTextSize(16);
+        tuningLabel.setTextColor(Color.LTGRAY);
+        bar.addView(minus);
+        bar.addView(tuningLabel, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        bar.addView(plus);
+        root.addView(bar);
+        setContentView(root);
+        setDown(view.down);
+    }
+
+    /** Set how many semitones the guitar is tuned down (0 = standard). */
+    void setDown(int n) {
+        n = Math.max(0, Math.min(MAX_DOWN, n));
+        view.down = n;
+        getSharedPreferences("tuner", MODE_PRIVATE).edit().putInt("down", n).apply();
+        StringBuilder notes = new StringBuilder();
+        for (int i = 0; i < 6; i++) notes.append(i == 0 ? "" : " ").append(view.stringName(i));
+        tuningLabel.setText((n == 0 ? "Standard tuning" : n + (n == 1 ? " semitone" : " semitones") + " down")
+                + "\n" + notes);
+        view.invalidate();
     }
 
     @Override
@@ -205,7 +254,11 @@ public class MainActivity extends Activity {
     static class TunerView extends View {
         static final String[] NAMES = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
         static final int[] STRINGS = {40, 45, 50, 55, 59, 64};  // MIDI: E2 A2 D3 G3 B3 E4
-        static final String[] STRING_NAMES = {"E", "A", "D", "G", "B", "e"};
+        int down;                 // semitones the guitar is tuned down (0 = standard)
+
+        String stringName(int i) {
+            return NAMES[(STRINGS[i] - down) % 12];
+        }
         static final int ORANGE = Color.rgb(255, 152, 0);
         static final int GREEN = Color.rgb(76, 217, 100);
         static final int RED = Color.rgb(255, 82, 82);
@@ -326,7 +379,7 @@ public class MainActivity extends Activity {
                 double midi = note + targetCents / 100.0;
                 double bestDist = 99;
                 for (int i = 0; i < STRINGS.length; i++) {
-                    double dist = Math.abs(midi - STRINGS[i]);
+                    double dist = Math.abs(midi - (STRINGS[i] - down));
                     if (dist < bestDist) {
                         bestDist = dist;
                         nearest = i;
@@ -334,7 +387,7 @@ public class MainActivity extends Activity {
                 }
                 if (bestDist > 3) nearest = -1;  // far from any open string
             }
-            float rowY = Math.min(h - 40 * dens, cy + 70 * dens);
+            float rowY = Math.min(h - 36 * dens, cy + 70 * dens);
             float cell = w / 6f;
             float rad = Math.min(cell * 0.38f, 28 * dens);
             p.setTextSize(rad * 1.0f);
@@ -346,7 +399,9 @@ public class MainActivity extends Activity {
                 p.setColor(on ? stateColor : Color.rgb(50, 50, 50));
                 cv.drawCircle(x, rowY, rad, p);
                 p.setColor(on ? Color.BLACK : Color.LTGRAY);
-                cv.drawText(STRING_NAMES[i], x, rowY + rad * 0.35f, p);
+                String sn = stringName(i);
+                p.setTextSize(sn.length() > 1 ? rad * 0.8f : rad);
+                cv.drawText(sn, x, rowY + rad * 0.35f, p);
             }
 
             if (animating || active) postInvalidateOnAnimation();
